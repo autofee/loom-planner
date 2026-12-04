@@ -1,0 +1,32 @@
+<!doctype html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/head :: head('组件总览')}"></head>
+<body>
+<div th:replace="~{fragments/nav :: nav('components')}"></div>
+<main>
+  <h2>组件总览</h2>
+  <div class="grid">
+    <a class="card" href="/components/tools">
+      <div class="muted">Tools</div>
+      <div class="stat" th:text="${summary.tools}">0</div>
+      <div>查看执行工具清单</div>
+    </a>
+    <a class="card" href="/components/builders">
+      <div class="muted">PropellerBuilders</div>
+      <div class="stat" th:text="${summary.propellerBuilders}">0</div>
+      <div>查看工具箱 Builder</div>
+    </a>
+    <a class="card" href="/components/providers">
+      <div class="muted">BuilderProviders</div>
+      <div class="stat" th:text="${summary.propellerBuilderProviders}">0</div>
+      <div>查看工具箱 Provider</div>
+    </a>
+    <a class="card" href="/components/templates">
+      <div class="muted">PlanTemplates</div>
+      <div class="stat" th:text="${summary.planTemplates}">0</div>
+      <div>查看策略细化模板</div>
+    </a>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,34 @@
+<!doctype html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/head :: head('Tools')}"></head>
+<body>
+<div th:replace="~{fragments/nav :: nav('tools')}"></div>
+<main>
+  <a class="backlink" href="/components">← 返回组件总览</a>
+  <h2>Tools</h2>
+  <table>
+    <thead>
+    <tr>
+      <th>名称</th><th>实体</th><th>输入</th><th>输出</th>
+      <th>优先级</th><th>Tags</th><th>Capabilities</th><th>交互模式</th>
+    </tr>
+    </thead>
+    <tbody>
+    <tr th:each="item : ${items}">
+      <td th:text="${item.name}">-</td>
+      <td th:text="${item.entity}">-</td>
+      <td th:text="${item.input}">-</td>
+      <td th:text="${item.output}">-</td>
+      <td th:text="${item.priority}">0</td>
+      <td th:text="${item.tags}">-</td>
+      <td th:text="${item.capabilities}">-</td>
+      <td th:text="${item.interactionMode}">-</td>
+    </tr>
+    <tr th:if="${#lists.isEmpty(items)}">
+      <td colspan="8" class="muted">暂无工具</td>
+    </tr>
+    </tbody>
+  </table>
+</main>
+</body>
+</html>

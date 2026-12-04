@@ -1,0 +1,61 @@
+package io.github.loom.demo.web;
+
+import io.github.loom.demo.app.LoomDemoApplication;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.ResponseEntity;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@SpringBootTest(
+        classes = LoomDemoApplication.class,
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
+)
+class LoomControllerTest {
+
+    @Autowired
+    private TestRestTemplate restTemplate;
+
+    @Test
+    void shouldRenderThymeleafPages() {
+        for (String path : List.of("/", "/components", "/components/tools",
+                "/components/builders", "/components/providers", "/components/templates")) {
+            ResponseEntity<String> response = restTemplate.getForEntity(path, String.class);
+            assertEquals(200, response.getStatusCode().value(), path);
+            assertTrue(response.getBody() != null && response.getBody().contains("<main"), path);
+        }
+    }
+
+    @Test
+    void shouldListComponentsThroughHttp() {
+        ResponseEntity<Map> response = restTemplate.getForEntity("/api/loom/components", Map.class);
+
+        assertEquals(200, response.getStatusCode().value());
+        assertTrue(response.getBody() != null);
+        assertTrue(((List<?>) response.getBody().get("tools")).size() > 0);
+        assertTrue(((List<?>) response.getBody().get("propellerBuilders")).size() > 0);
+        assertTrue(((List<?>) response.getBody().get("planTemplates")).size() > 0);
+    }
+
+    @Test
+    void shouldRunPlanThroughHttp() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("goal", "生成销售分析报告");
+        body.put("period", "2026Q1");
+        body.put("topK", 3);
+        body.put("useFallback", false);
+
+        ResponseEntity<Map> response = restTemplate.postForEntity("/api/loom/run", body, Map.class);
+
+        assertEquals(200, response.getStatusCode().value());
+        assertTrue(response.getBody() != null);
+        assertTrue(Double.parseDouble(String.valueOf(response.getBody().get("completion"))) > 0.0D);
+    }
+}

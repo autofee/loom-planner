@@ -1,0 +1,28 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: loom-demo
+  thymeleaf:
+    cache: false
+
+loom:
+  planner:
+    max-depth: 5
+    top-k: 3
+    min-candidate-confidence: 0.35
+    deviation-tolerance: 0.6
+    max-cost: 100.0
+    max-elapsed-ms: 300000
+    max-failure-count: 5
+    pending-plan-init-depth: 0
+    pending-plan-init-count: 2
+    tool-max-attempts: 3
+    max-build-attempts: 2
+    checkpoint-enabled: true
+    llm-enabled: false
+
+logging:
+  level:
+    io.github.loom: INFO

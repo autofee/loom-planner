@@ -1,0 +1,28 @@
+<!doctype html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/head :: head('BuilderProviders')}"></head>
+<body>
+<div th:replace="~{fragments/nav :: nav('providers')}"></div>
+<main>
+  <a class="backlink" href="/components">← 返回组件总览</a>
+  <h2>PropellerBuilderProviders</h2>
+  <table>
+    <thead>
+    <tr>
+      <th>名称</th><th>优先级</th><th>提供的 Builders</th>
+    </tr>
+    </thead>
+    <tbody>
+    <tr th:each="item : ${items}">
+      <td th:text="${item.name}">-</td>
+      <td th:text="${item.priority}">0</td>
+      <td th:text="${item.builders}">-</td>
+    </tr>
+    <tr th:if="${#lists.isEmpty(items)}">
+      <td colspan="3" class="muted">暂无 Provider</td>
+    </tr>
+    </tbody>
+  </table>
+</main>
+</body>
+</html>

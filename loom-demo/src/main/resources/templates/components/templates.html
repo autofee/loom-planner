@@ -1,0 +1,34 @@
+<!doctype html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/head :: head('PlanTemplates')}"></head>
+<body>
+<div th:replace="~{fragments/nav :: nav('templates')}"></div>
+<main>
+  <a class="backlink" href="/components">← 返回组件总览</a>
+  <h2>PlanTemplates</h2>
+  <table>
+    <thead>
+    <tr>
+      <th>名称</th><th>标识</th><th>策略</th><th>优先级</th>
+      <th>关键词</th><th>顺序子目标</th><th>候选计划</th><th>末端任务</th>
+    </tr>
+    </thead>
+    <tbody>
+    <tr th:each="item : ${items}">
+      <td th:text="${item.name}">-</td>
+      <td th:text="${item.id}">-</td>
+      <td th:text="${item.strategy}">-</td>
+      <td th:text="${item.priority}">0</td>
+      <td th:text="${item.keywords}">-</td>
+      <td th:text="${item.sequence}">-</td>
+      <td th:text="${item.alternatives}">-</td>
+      <td th:text="${item.terminalPropeller}">-</td>
+    </tr>
+    <tr th:if="${#lists.isEmpty(items)}">
+      <td colspan="8" class="muted">暂无模板</td>
+    </tr>
+    </tbody>
+  </table>
+</main>
+</body>
+</html>
