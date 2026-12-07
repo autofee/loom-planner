@@ -1,6 +1,8 @@
 package io.github.loom.demo.web;
 
+import io.github.loom.graph.model.GraphDefinition;
 import io.github.loom.planner.core.planner.template.DefaultPlanTemplate;
+import io.github.loom.planner.core.planner.template.GraphPlanTemplate;
 import io.github.loom.planner.core.support.PropellerBuilderRegistry;
 import io.github.loom.planner.sdk.api.PlanTemplate;
 import io.github.loom.planner.sdk.api.PlanTemplateRegistry;
@@ -9,6 +11,7 @@ import io.github.loom.planner.sdk.api.PropellerBuilderProvider;
 import io.github.loom.planner.sdk.api.PropellerBuilderProviderRegistry;
 import io.github.loom.planner.sdk.api.Tool;
 import io.github.loom.planner.sdk.api.ToolRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -24,17 +27,20 @@ public class ComponentCatalog {
     private final PropellerBuilderRegistry<Map<String, Object>> builderRegistry;
     private final PropellerBuilderProviderRegistry<Map<String, Object>> builderProviderRegistry;
     private final PlanTemplateRegistry<Map<String, Object>> templateRegistry;
+    private final ObjectProvider<GraphDefinition> graphDefinitions;
 
     public ComponentCatalog(
             ToolRegistry<Map<String, Object>> toolRegistry,
             PropellerBuilderRegistry<Map<String, Object>> builderRegistry,
             PropellerBuilderProviderRegistry<Map<String, Object>> builderProviderRegistry,
-            PlanTemplateRegistry<Map<String, Object>> templateRegistry
+            PlanTemplateRegistry<Map<String, Object>> templateRegistry,
+            ObjectProvider<GraphDefinition> graphDefinitions
     ) {
         this.toolRegistry = toolRegistry;
         this.builderRegistry = builderRegistry;
         this.builderProviderRegistry = builderProviderRegistry;
         this.templateRegistry = templateRegistry;
+        this.graphDefinitions = graphDefinitions;
     }
 
     public Map<String, Object> summary() {
@@ -43,6 +49,7 @@ public class ComponentCatalog {
         result.put("propellerBuilders", builders().size());
         result.put("propellerBuilderProviders", builderProviders().size());
         result.put("planTemplates", templates().size());
+        result.put("graphDefinitions", graphs().size());
         return result;
     }
 
@@ -110,9 +117,44 @@ public class ComponentCatalog {
                 item.put("terminalPropeller", defaultTemplate.terminalPropeller() == null
                         ? "-"
                         : defaultTemplate.terminalPropeller().name());
+            } else if (template instanceof GraphPlanTemplate<?> graphTemplate) {
+                GraphDefinition definition = graphTemplate.definition();
+                item.put("id", definition.id());
+                item.put("strategy", definition.source());
+                item.put("keywords", join(definition.goalPatterns()));
+                item.put("sequence", definition.nodes().stream()
+                        .map(GraphDefinition.Node::id)
+                        .collect(java.util.stream.Collectors.toSet()));
+                item.put("alternatives", "-");
+                item.put("terminalPropeller", graphTemplate.projection().name());
             }
             items.add(item);
         }
+        return items;
+    }
+
+    public List<Map<String, Object>> graphs() {
+        List<Map<String, Object>> items = new ArrayList<>();
+        graphDefinitions.orderedStream().forEach(definition -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", definition.id());
+            item.put("name", definition.name());
+            item.put("entity", definition.entity());
+            item.put("input", definition.input());
+            item.put("output", definition.output());
+            item.put("version", definition.version());
+            item.put("source", definition.source());
+            item.put("priority", definition.priority());
+            item.put("confidence", definition.confidence());
+            item.put("goalPatterns", join(definition.goalPatterns()));
+            item.put("nodes", definition.nodes().stream()
+                    .map(GraphDefinition.Node::id)
+                    .collect(java.util.stream.Collectors.toSet()));
+            item.put("edges", definition.edges().stream()
+                    .map(edge -> edge.from() + "->" + edge.to())
+                    .collect(java.util.stream.Collectors.toSet()));
+            items.add(item);
+        });
         return items;
     }
 

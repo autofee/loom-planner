@@ -21,7 +21,14 @@ loom:
     tool-max-attempts: 3
     max-build-attempts: 2
     checkpoint-enabled: true
-    llm-enabled: false
+    llm-enabled: ${LLM_ENABLED:false}
+    llm-api-key: ${LLM_API_KEY:sk-85da52b9e06c4bdc9673145213d66f3e}
+    llm-base-url: '${LLM_BASE_URL:https://api.deepseek.com/v1}'
+    llm-model: ${LLM_MODEL:deepseek-v4-flash}
+    llm-timeout-ms: 30000
+    llm-temperature: 0.2
+    llm-max-tokens: 4096
+    llm-config: classpath:llm.yml
 
 logging:
   level:

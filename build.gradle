@@ -1,0 +1,83 @@
+plugins {
+    id 'org.springframework.boot' version '3.3.5' apply false
+    id 'io.spring.dependency-management' version '1.1.6' apply false
+}
+
+allprojects {
+    group = 'io.github.loom'
+    version = findProperty('releaseVersion') ?: '0.1.0-SNAPSHOT'
+
+    repositories {
+        mavenCentral()
+    }
+}
+
+subprojects {
+    apply plugin: 'java-library'
+    apply plugin: 'maven-publish'
+    apply plugin: 'io.spring.dependency-management'
+
+    dependencyManagement {
+        imports {
+            mavenBom "org.springframework.boot:spring-boot-dependencies:${findProperty('springBootVersion') ?: '3.3.5'}"
+        }
+    }
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(17)
+        }
+        withSourcesJar()
+        withJavadocJar()
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.compilerArgs += ['-parameters']
+    }
+
+    tasks.withType(Javadoc).configureEach {
+        options.encoding = 'UTF-8'
+        options.addStringOption('Xdoclint:none', '-quiet')
+    }
+
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+        testLogging {
+            events 'passed', 'skipped', 'failed'
+        }
+    }
+}
+
+configure(subprojects.findAll { it.name != 'loom-demo' }) {
+    publishing {
+        publications {
+            mavenJava(MavenPublication) {
+                from components.java
+                pom {
+                    name = project.name
+                    description = "Loom module: ${project.name}"
+                    licenses {
+                        license {
+                            name = 'MIT License'
+                        }
+                    }
+                }
+            }
+        }
+        repositories {
+            mavenLocal()
+            if (project.hasProperty('publishRepoUrl')) {
+                maven {
+                    url = project.property('publishRepoUrl')
+                    if (project.hasProperty('publishRepoUser')) {
+                        credentials {
+                            username = project.property('publishRepoUser')
+                            password = project.findProperty('publishRepoPassword') ?: ''
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

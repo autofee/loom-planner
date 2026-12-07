@@ -1,0 +1,7 @@
+description = 'Planner, propeller and blocker contracts for Loom'
+
+dependencies {
+    api project(':loom-graph')
+
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+}

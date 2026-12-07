@@ -1,17 +1,15 @@
 package io.github.loom.planner.core.blocker;
 
 import io.github.loom.planner.sdk.api.PlanBlocker;
+import io.github.loom.planner.sdk.model.context.ContextLedger;
 import io.github.loom.planner.sdk.decision.PlanBlockerAction;
 import io.github.loom.planner.sdk.decision.PlanBlockerDecision;
 import io.github.loom.planner.sdk.decision.PlanBlockerSnapshot;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 public class PlanSemanticLoopBlocker implements PlanBlocker<Map<String, Object>> {
-
-    public static final String RECENT_OUTPUTS_KEY = "loom.recentOutputs";
 
     @Override
     public String name() {
@@ -28,13 +26,9 @@ public class PlanSemanticLoopBlocker implements PlanBlocker<Map<String, Object>>
             Map<String, Object> context,
             PlanBlockerSnapshot<Map<String, Object>> snapshot
     ) {
-        Object raw = context.get(RECENT_OUTPUTS_KEY);
-        if (!(raw instanceof List<?> list) || list.size() < 3) {
+        List<String> outputs = ContextLedger.from(context).recentOutputs();
+        if (outputs.size() < 3) {
             return PlanBlockerDecision.none();
-        }
-        List<String> outputs = new ArrayList<>();
-        for (Object item : list) {
-            outputs.add(String.valueOf(item));
         }
         String last = outputs.get(outputs.size() - 1);
         if (last.equals(outputs.get(outputs.size() - 2)) && last.equals(outputs.get(outputs.size() - 3))) {

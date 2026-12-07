@@ -1,6 +1,7 @@
 package io.github.loom.planner.core.autoconfigure;
 
 import io.github.loom.graph.api.CheckpointStore;
+import io.github.loom.graph.model.GraphDefinition;
 import io.github.loom.graph.store.InMemoryCheckpointStore;
 import io.github.loom.planner.core.blocker.PlanConfidenceGuard;
 import io.github.loom.planner.core.blocker.PlanErrorLimitBlocker;
@@ -14,9 +15,20 @@ import io.github.loom.planner.core.config.LoomProperties;
 import io.github.loom.planner.core.engine.DefaultLoomEngine;
 import io.github.loom.planner.core.engine.EngineCheckpoint;
 import io.github.loom.planner.core.engine.LoomTemplate;
-import io.github.loom.planner.core.planner.RuleBasedPlanner;
+import io.github.loom.planner.core.llm.LLMBuilderService;
+import io.github.loom.planner.core.llm.LLMClient;
+import io.github.loom.planner.core.llm.LLMPlanService;
+import io.github.loom.planner.core.llm.LLMPromptLoader;
+import io.github.loom.planner.core.llm.LLMTemplateService;
+import io.github.loom.planner.core.llm.LLMToolRegistry;
+import io.github.loom.planner.core.llm.LLMToolService;
+import io.github.loom.planner.core.llm.OpenAiCompatibleLLMClient;
+import io.github.loom.planner.core.llm.ToolLLMToolAdapter;
+import io.github.loom.planner.core.planner.MainPlanner;
 import io.github.loom.planner.core.planner.template.DefaultPlanTemplate;
 import io.github.loom.planner.core.planner.template.DefaultPlanTemplateRegistry;
+import io.github.loom.planner.core.planner.template.GraphPlanTemplate;
+import io.github.loom.planner.core.report.ReportValidator;
 import io.github.loom.planner.core.support.ConfidenceScorer;
 import io.github.loom.planner.core.support.DefaultPlanBlockerChain;
 import io.github.loom.planner.core.support.DefaultPropellerBuilderProviderRegistry;
@@ -27,6 +39,7 @@ import io.github.loom.planner.core.support.PropellerBuilderRegistry;
 import io.github.loom.planner.core.support.PropellerFactory;
 import io.github.loom.planner.core.support.DefaultToolProviderRegistry;
 import io.github.loom.planner.core.support.RuleBasedConfidenceScorer;
+import io.github.loom.planner.core.tool.GraphTool;
 import io.github.loom.planner.sdk.api.HumanInteractionGateway;
 import io.github.loom.planner.sdk.api.LoomEngine;
 import io.github.loom.planner.sdk.api.PlanBlocker;
@@ -64,9 +77,14 @@ public class LoomAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ToolRegistry<Map<String, Object>> loomToolRegistry(ObjectProvider<Tool> tools) {
+    public ToolRegistry<Map<String, Object>> loomToolRegistry(
+            ObjectProvider<Tool> tools,
+            ObjectProvider<GraphDefinition> graphDefinitions
+    ) {
         DefaultToolRegistry<Map<String, Object>> registry = new DefaultToolRegistry<>();
         tools.orderedStream().forEach(tool -> registerTool(registry, tool));
+        graphDefinitions.orderedStream().forEach(definition ->
+                registry.register(new GraphTool<>(definition, registry)));
         return registry;
     }
 
@@ -107,11 +125,14 @@ public class LoomAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public PlanTemplateRegistry<Map<String, Object>> loomPlanTemplateRegistry(
-            ObjectProvider<PlanTemplate> templates
+            ObjectProvider<PlanTemplate> templates,
+            ObjectProvider<GraphDefinition> graphDefinitions
     ) {
         PlanTemplateRegistry<Map<String, Object>> registry = new DefaultPlanTemplateRegistry<>();
         registry.register(DefaultPlanTemplate.swot());
         templates.orderedStream().forEach(template -> registerTemplate(registry, template));
+        graphDefinitions.orderedStream().forEach(definition ->
+                registry.register(new GraphPlanTemplate<>(definition)));
         return registry;
     }
 
@@ -138,13 +159,87 @@ public class LoomAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    public LLMPromptLoader loomLlmPromptLoader(LoomProperties properties) {
+        return new LLMPromptLoader(properties);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public LLMToolRegistry loomLlmToolRegistry(ToolRegistry<Map<String, Object>> toolRegistry) {
+        LLMToolRegistry registry = new LLMToolRegistry();
+        toolRegistry.all().forEach(tool -> registry.register(new ToolLLMToolAdapter(tool)));
+        return registry;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public LLMClient loomLlmClient(LoomProperties properties, LLMToolRegistry llmToolRegistry) {
+        return new OpenAiCompatibleLLMClient(properties, llmToolRegistry);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public LLMPlanService loomLlmPlanService(
+            LLMClient client,
+            LLMPromptLoader prompts,
+            ToolRegistry<Map<String, Object>> toolRegistry,
+            LoomProperties properties
+    ) {
+        return new LLMPlanService(client, prompts, toolRegistry, properties);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public LLMBuilderService loomLlmBuilderService(
+            LLMClient client,
+            LLMPromptLoader prompts,
+            ToolRegistry<Map<String, Object>> toolRegistry
+    ) {
+        return new LLMBuilderService(client, prompts, toolRegistry);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public LLMTemplateService loomLlmTemplateService(
+            LLMClient client,
+            LLMPromptLoader prompts,
+            ToolRegistry<Map<String, Object>> toolRegistry
+    ) {
+        return new LLMTemplateService(client, prompts, toolRegistry);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public LLMToolService loomLlmToolService(
+            LLMClient client,
+            LLMPromptLoader prompts,
+            LLMToolRegistry llmToolRegistry
+    ) {
+        return new LLMToolService(client, prompts, llmToolRegistry);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public Planner<Map<String, Object>> loomPlanner(
             PropellerFactory<Map<String, Object>> propellerFactory,
             ConfidenceScorer scorer,
             LoomProperties properties,
-            PlanTemplateRegistry<Map<String, Object>> templateRegistry
+            PlanTemplateRegistry<Map<String, Object>> templateRegistry,
+            LLMPlanService llmPlanService
     ) {
-        return new RuleBasedPlanner<>(propellerFactory, scorer, properties, templateRegistry);
+        return new MainPlanner(
+                propellerFactory,
+                scorer,
+                properties,
+                templateRegistry,
+                llmPlanService
+        );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ReportValidator loomReportValidator() {
+        return new ReportValidator();
     }
 
     @Bean
@@ -193,7 +288,8 @@ public class LoomAutoConfiguration {
             HumanInteractionGateway<Map<String, Object>> humanGateway,
             CheckpointStore<String, EngineCheckpoint> checkpointStore,
             LoomProperties properties,
-            ObjectProvider<TraceListener> listeners
+            ObjectProvider<TraceListener> listeners,
+            ReportValidator reportValidator
     ) {
         return new DefaultLoomEngine(
                 planner,
@@ -203,7 +299,8 @@ public class LoomAutoConfiguration {
                 humanGateway,
                 checkpointStore,
                 properties,
-                listeners.orderedStream().toList()
+                listeners.orderedStream().toList(),
+                reportValidator
         );
     }
 

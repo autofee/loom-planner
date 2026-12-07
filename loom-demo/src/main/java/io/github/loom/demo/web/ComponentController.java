@@ -24,6 +24,7 @@ public class ComponentController {
         result.put("propellerBuilders", catalog.builders());
         result.put("propellerBuilderProviders", catalog.builderProviders());
         result.put("planTemplates", catalog.templates());
+        result.put("graphDefinitions", catalog.graphs());
         return result;
     }
 }

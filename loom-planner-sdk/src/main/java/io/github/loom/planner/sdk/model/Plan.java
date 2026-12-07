@@ -2,6 +2,12 @@ package io.github.loom.planner.sdk.model;
 
 import io.github.loom.planner.sdk.api.Planner;
 import io.github.loom.planner.sdk.api.Propeller;
+import io.github.loom.planner.sdk.model.context.ContextEntry;
+import io.github.loom.planner.sdk.model.context.ContextLedger;
+import io.github.loom.planner.sdk.model.intent.Deliverable;
+import io.github.loom.planner.sdk.model.intent.Intent;
+import io.github.loom.planner.sdk.model.intent.IntentKind;
+import io.github.loom.planner.sdk.model.intent.IntentSet;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,6 +20,93 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class Plan<C> {
+
+    public record SubPlansMode(
+            Dependency dependency,
+            Schedule schedule,
+            FailurePolicy failurePolicy
+    ) {
+
+        public enum Dependency {
+            STRICT_SEQUENCE,
+            INDEPENDENT
+        }
+
+        public enum Schedule {
+            SEQUENTIAL,
+            PARALLEL
+        }
+
+        public enum FailurePolicy {
+            CANCEL_REST,
+            CONTINUE_ALL,
+            BEST_EFFORT
+        }
+
+        public static final SubPlansMode STRICT_SEQUENCE = strictSequence();
+        public static final SubPlansMode SERIAL_INDEPENDENT = serialIndependent();
+        public static final SubPlansMode PARALLEL_INDEPENDENT = parallelIndependent();
+
+        @Deprecated
+        public static final SubPlansMode SEQUENCE = STRICT_SEQUENCE;
+
+        @Deprecated
+        public static final SubPlansMode PARALLEL = PARALLEL_INDEPENDENT;
+
+        public SubPlansMode {
+            dependency = dependency == null ? Dependency.INDEPENDENT : dependency;
+            schedule = schedule == null ? Schedule.SEQUENTIAL : schedule;
+            failurePolicy = failurePolicy == null ? FailurePolicy.CANCEL_REST : failurePolicy;
+        }
+
+        public static SubPlansMode of(
+                Dependency dependency,
+                Schedule schedule,
+                FailurePolicy failurePolicy
+        ) {
+            return new SubPlansMode(dependency, schedule, failurePolicy);
+        }
+
+        public static SubPlansMode strictSequence() {
+            return new SubPlansMode(
+                    Dependency.STRICT_SEQUENCE,
+                    Schedule.SEQUENTIAL,
+                    FailurePolicy.CANCEL_REST
+            );
+        }
+
+        public static SubPlansMode serialIndependent() {
+            return new SubPlansMode(
+                    Dependency.INDEPENDENT,
+                    Schedule.SEQUENTIAL,
+                    FailurePolicy.CONTINUE_ALL
+            );
+        }
+
+        public static SubPlansMode parallelIndependent() {
+            return new SubPlansMode(
+                    Dependency.INDEPENDENT,
+                    Schedule.PARALLEL,
+                    FailurePolicy.CONTINUE_ALL
+            );
+        }
+
+        public static SubPlansMode parallelBestEffort() {
+            return new SubPlansMode(
+                    Dependency.INDEPENDENT,
+                    Schedule.PARALLEL,
+                    FailurePolicy.BEST_EFFORT
+            );
+        }
+
+        public boolean isParallel() {
+            return schedule == Schedule.PARALLEL;
+        }
+
+        public boolean cancelRestOnFailure() {
+            return failurePolicy == FailurePolicy.CANCEL_REST;
+        }
+    }
 
     private final String id;
     private String name;
@@ -36,6 +129,10 @@ public final class Plan<C> {
     private PlanResult<C> result;
     private float confidence = 0.8F;
     private float estimatedCost = 1.0F;
+    private Intent metaIntent;
+    private final List<Intent> supportIntents = new ArrayList<>();
+    private final List<Intent> goalIntents = new ArrayList<>();
+    private SubPlansMode subPlansMode = SubPlansMode.strictSequence();
 
     private Plan(String id, String name, PlanKind kind, PlanRequest request, Planner<C> planner,
                  C context, Propeller<C> propeller, Plan<C> parentPlan, PlanInitPolicy initPolicy) {
@@ -48,6 +145,11 @@ public final class Plan<C> {
         this.propeller = propeller;
         this.parentPlan = parentPlan;
         this.initPolicy = initPolicy == null ? PlanInitPolicy.none() : initPolicy;
+        this.metaIntent = Intent.reportIntent(
+                "meta." + this.id,
+                name,
+                Deliverable.report(List.of("reportValidation.passed=true"))
+        );
     }
 
     public static <C> Plan<C> undetermined(String name, PlanRequest request, Planner<C> planner,
@@ -79,6 +181,7 @@ public final class Plan<C> {
         Plan<C> plan = new Plan<>(UUID.randomUUID().toString(), name, PlanKind.UNDETERMINED,
                 request, planner, context, null, parentPlan, initPolicy);
         plan.composition = composition == null ? PlanComposition.SEQUENCE : composition;
+        plan.subPlansMode = SubPlansMode.strictSequence();
         if (subPlans != null) {
             for (Plan<C> child : subPlans) {
                 plan.addSubPlan(child);
@@ -90,8 +193,24 @@ public final class Plan<C> {
     public String id() { return id; }
     public String name() { return name; }
     public PlanKind kind() { return kind; }
-    public boolean isDetermined() { return kind == PlanKind.DETERMINED; }
-    public boolean isUndetermined() { return kind == PlanKind.UNDETERMINED; }
+    public boolean isDetermined() { return kind == PlanKind.DETERMINED || propeller != null; }
+    public boolean isUndetermined() { return !isDetermined(); }
+
+    public boolean hasPropeller() { return propeller != null; }
+
+    public boolean hasCandidatePlans() { return !pendingPlans.isEmpty(); }
+
+    public boolean needsCandidatePlans() {
+        return isUndetermined() && !hasSubPlans() && !hasCandidatePlans();
+    }
+
+    public boolean determineByIntent(Propeller<C> nextPropeller) {
+        if (nextPropeller == null) {
+            return false;
+        }
+        determine(nextPropeller);
+        return true;
+    }
 
     public void determine(Propeller<C> nextPropeller) {
         if (nextPropeller == null) {
@@ -138,6 +257,79 @@ public final class Plan<C> {
 
     public void setComposition(PlanComposition composition) {
         this.composition = composition == null ? PlanComposition.ALTERNATIVE : composition;
+    }
+
+    public SubPlansMode subPlansMode() { return subPlansMode; }
+
+    public void setSubPlansMode(SubPlansMode subPlansMode) {
+        this.subPlansMode = subPlansMode == null ? SubPlansMode.strictSequence() : subPlansMode;
+    }
+
+    public Intent metaIntent() { return metaIntent; }
+
+    public void setMetaIntent(Intent metaIntent) {
+        this.metaIntent = metaIntent == null
+                ? Intent.reportIntent("meta." + id, name, Deliverable.report(List.of("reportValidation.passed=true")))
+                : metaIntent;
+    }
+
+    public List<Intent> supportIntents() { return List.copyOf(supportIntents); }
+
+    public void addSupportIntent(Intent intent) {
+        if (intent != null && !supportIntents.contains(intent)) {
+            supportIntents.add(intent);
+        }
+    }
+
+    public void replaceSupportIntents(List<Intent> intents) {
+        supportIntents.clear();
+        if (intents != null) {
+            for (Intent intent : intents) {
+                addSupportIntent(intent);
+            }
+        }
+    }
+
+    public List<Intent> goalIntents() { return List.copyOf(goalIntents); }
+
+    public void addGoalIntent(Intent intent) {
+        if (intent != null && !goalIntents.contains(intent)) {
+            goalIntents.add(intent);
+        }
+    }
+
+    public void replaceGoalIntents(List<Intent> intents) {
+        goalIntents.clear();
+        if (intents != null) {
+            for (Intent intent : intents) {
+                addGoalIntent(intent);
+            }
+        }
+    }
+
+    public void applyIntentSet(IntentSet intentSet) {
+        if (intentSet == null) {
+            return;
+        }
+        if (intentSet.primary() != null) {
+            setMetaIntent(intentSet.primary());
+        }
+        List<Intent> support = new ArrayList<>();
+        List<Intent> goals = new ArrayList<>();
+        for (Intent intent : intentSet.intents()) {
+            if (intent.isWish() || intent.id().equals(metaIntent.id())) {
+                continue;
+            }
+            if (intent.kind() == IntentKind.CONSTRAINT
+                    || intent.kind() == IntentKind.CONTEXT_ACQUISITION
+                    || intent.tags().contains("constraint")) {
+                support.add(intent);
+            } else {
+                goals.add(intent);
+            }
+        }
+        replaceSupportIntents(support);
+        replaceGoalIntents(goals);
     }
 
     public void addSubPlan(Plan<C> plan) {
@@ -231,12 +423,57 @@ public final class Plan<C> {
     public float estimatedCost() { return estimatedCost; }
     public void setEstimatedCost(float estimatedCost) { this.estimatedCost = estimatedCost; }
 
-    public PlanExecuteHistory<C> history() { return history; }
+    public PlanExecuteHistory<C> history() {
+        if (!(context instanceof Map<?, ?>)) {
+            return history;
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> map = (Map<String, Object>) context;
+        PlanExecuteHistory<C> view = new PlanExecuteHistory<>();
+        for (ContextEntry entry : ContextLedger.from(map).planRecords(id)) {
+            view.add(new PlanExecutionRecord<>(
+                    entry.createdAt(),
+                    id,
+                    tagValue(entry, "depth:", 0),
+                    tagValue(entry, "action:", ""),
+                    entry.content(),
+                    entry.metrics() == null ? Metrics.empty() : entry.metrics()
+            ));
+        }
+        return view;
+    }
 
     public void record(String action, String detail, Metrics currentMetrics) {
-        history.add(new PlanExecutionRecord<>(
-                Instant.now(), id, depth(), action, detail,
-                currentMetrics == null ? Metrics.empty() : currentMetrics));
+        Metrics metrics = currentMetrics == null ? Metrics.empty() : currentMetrics;
+        if (context instanceof Map<?, ?>) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> map = (Map<String, Object>) context;
+            ContextLedger.getOrCreate(map).recordPlanEvent(id, depth(), action, detail, metrics);
+            return;
+        }
+        history.add(new PlanExecutionRecord<>(Instant.now(), id, depth(), action, detail, metrics));
+    }
+
+    private int tagValue(ContextEntry entry, String prefix, int fallback) {
+        for (String tag : entry.tags()) {
+            if (tag.startsWith(prefix)) {
+                try {
+                    return Integer.parseInt(tag.substring(prefix.length()));
+                } catch (NumberFormatException ignored) {
+                    return fallback;
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private String tagValue(ContextEntry entry, String prefix, String fallback) {
+        for (String tag : entry.tags()) {
+            if (tag.startsWith(prefix)) {
+                return tag.substring(prefix.length());
+            }
+        }
+        return fallback;
     }
 
     public Map<String, PlanAnchor> anchors() { return Map.copyOf(anchors); }
@@ -329,6 +566,10 @@ public final class Plan<C> {
         this.status = PlanStatus.CREATED;
         this.result = null;
         this.composition = other.composition;
+        this.subPlansMode = other.subPlansMode;
+        this.metaIntent = other.metaIntent;
+        replaceSupportIntents(other.supportIntents());
+        replaceGoalIntents(other.goalIntents());
         this.currentSubPlanIndex = 0;
         replacePendingPlans(other.pendingPlans());
         replaceSubPlans(other.subPlans());

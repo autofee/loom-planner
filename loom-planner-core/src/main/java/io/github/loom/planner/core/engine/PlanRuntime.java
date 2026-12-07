@@ -14,10 +14,15 @@ import io.github.loom.planner.sdk.model.PlanResult;
 import io.github.loom.planner.sdk.model.PropellerBuildResult;
 import io.github.loom.planner.sdk.model.StepResult;
 import io.github.loom.planner.sdk.model.TraceEvent;
+import io.github.loom.planner.sdk.model.context.ContextLedger;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public class PlanRuntime<C> {
 
@@ -80,7 +85,7 @@ public class PlanRuntime<C> {
                 setFailureContext(plan.context(), outcome.stepResult().error());
                 PropellerBuildResult<C> rebuild = propellerFactory.generateByPlan(plan);
                 if (rebuild.buildable() && rebuild.propeller() != null) {
-                    plan.determine(rebuild.propeller());
+                    plan.determineByIntent(rebuild.propeller());
                     plan.record("PROPELLER_REBUILD", rebuild.source(), metrics);
                     emit(runId, trace, "PROPELLER_REBUILT", "工具失败后重新构建推进器", Map.of(
                             "source", rebuild.source(),
@@ -97,7 +102,7 @@ public class PlanRuntime<C> {
         }
 
         boolean templateExpanded = false;
-        if (plan.isUndetermined() && !plan.hasSubPlans() && plan.pendingPlans().isEmpty()) {
+        if (plan.needsCandidatePlans()) {
             int expandCount = Math.max(1, Math.max(properties.getTopK(), plan.initPolicy().count()));
             List<Plan<C>> expanded = planner.expand(plan, expandCount);
             templateExpanded = hasTemplateMark(plan);
@@ -114,7 +119,7 @@ public class PlanRuntime<C> {
                 ? PropellerBuildResult.notBuildable("模板已展开，跳过常规构建")
                 : propellerFactory.generateByPlan(plan);
         if (build.buildable() && build.propeller() != null) {
-            plan.determine(build.propeller());
+            plan.determineByIntent(build.propeller());
             plan.record("PLAN_DETERMINED", build.source(), metrics);
             emit(runId, trace, "PLAN_DETERMINED", "计划已构建为推进器", Map.of(
                     "source", build.source(),
@@ -206,7 +211,7 @@ public class PlanRuntime<C> {
 
             Plan<C> child = plan.currentPendingPlan();
             PlanResult<C> childResult = execute(runId, child, trace, startTime, localReplanCount, buildAttempts);
-            metrics = childResult.metrics();
+            metrics = merge(metrics, childResult.metrics());
             lastOutput = childResult.output();
             lastStepResult = childResult.stepResult();
             plan.record("CHILD_FINISHED", child.name() + " -> " + childResult.terminalReason(), metrics);
@@ -277,30 +282,146 @@ public class PlanRuntime<C> {
             int replanCount,
             int buildAttempts
     ) {
+        Plan.SubPlansMode mode = plan.subPlansMode();
+        if (mode.isParallel()) {
+            return executeCompositeParallel(runId, plan, trace, startTime, replanCount, buildAttempts);
+        }
         Metrics aggregate = Metrics.empty();
         Object lastOutput = null;
         StepResult lastStepResult = StepResult.ok(null, Map.of(), 0.0F);
+        boolean allSuccess = true;
+        boolean anySuccess = false;
 
         for (Plan<C> child : plan.subPlans()) {
             PlanResult<C> childResult =
                     execute(runId, child, trace, startTime, replanCount, buildAttempts);
             aggregate = merge(aggregate, childResult.metrics());
             plan.setMetrics(aggregate);
-            lastOutput = childResult.output();
+            if (childResult.output() != null) {
+                lastOutput = childResult.output();
+            }
             lastStepResult = childResult.stepResult();
             plan.advanceSubPlan();
             plan.record("SUBPLAN_FINISHED", child.name() + " -> " + childResult.terminalReason(), aggregate);
             emit(runId, trace, "SUBPLAN_FINISHED", child.name(), Map.of(
                     "planId", plan.id(),
                     "childPlanId", child.id(),
-                    "success", childResult.success()
+                    "success", childResult.success(),
+                    "dependency", mode.dependency().name(),
+                    "schedule", mode.schedule().name(),
+                    "failurePolicy", mode.failurePolicy().name()
             ));
-            if (!childResult.success()) {
+            allSuccess = allSuccess && childResult.success();
+            anySuccess = anySuccess || childResult.success();
+            if (!childResult.success() && mode.cancelRestOnFailure()) {
                 return finish(plan, false, "SUBPLAN_FAILED", aggregate, lastOutput, lastStepResult);
             }
         }
 
-        return finish(plan, true, "SUCCESS", aggregate, lastOutput, lastStepResult);
+        return finishComposite(plan, aggregate, lastOutput, lastStepResult, allSuccess, anySuccess);
+    }
+
+    private PlanResult<C> executeCompositeParallel(
+            String runId,
+            Plan<C> plan,
+            List<TraceEvent> trace,
+            long startTime,
+            int replanCount,
+            int buildAttempts
+    ) {
+        Plan.SubPlansMode mode = plan.subPlansMode();
+        List<Plan<C>> children = plan.subPlans();
+        if (children.isEmpty()) {
+            return finish(plan, true, "SUCCESS", Metrics.empty(), null,
+                    StepResult.ok(null, Map.of(), 0.0F));
+        }
+
+        ExecutorService executor = Executors.newFixedThreadPool(Math.min(children.size(), 4));
+        List<Future<PlanResult<C>>> futures = new ArrayList<>();
+        for (Plan<C> child : children) {
+            futures.add(executor.submit(
+                    () -> execute(runId, child, trace, startTime, replanCount, buildAttempts)
+            ));
+        }
+
+        Metrics aggregate = Metrics.empty();
+        Object lastOutput = null;
+        StepResult lastStepResult = StepResult.ok(null, Map.of(), 0.0F);
+        boolean allSuccess = true;
+        boolean anySuccess = false;
+        try {
+            for (int i = 0; i < futures.size(); i++) {
+                Plan<C> child = children.get(i);
+                PlanResult<C> childResult = futures.get(i).get();
+                aggregate = merge(aggregate, childResult.metrics());
+                plan.setMetrics(aggregate);
+                if (childResult.output() != null) {
+                    lastOutput = childResult.output();
+                }
+                lastStepResult = childResult.stepResult();
+                plan.advanceSubPlan();
+                plan.record("SUBPLAN_FINISHED", child.name() + " -> " + childResult.terminalReason(), aggregate);
+                emit(runId, trace, "SUBPLAN_FINISHED", child.name(), Map.of(
+                        "planId", plan.id(),
+                        "childPlanId", child.id(),
+                        "success", childResult.success(),
+                        "mode", "PARALLEL",
+                        "dependency", mode.dependency().name(),
+                        "schedule", mode.schedule().name(),
+                        "failurePolicy", mode.failurePolicy().name()
+                ));
+                allSuccess = allSuccess && childResult.success();
+                anySuccess = anySuccess || childResult.success();
+                if (!childResult.success() && mode.cancelRestOnFailure()) {
+                    int cancelled = cancelRemaining(futures, i + 1);
+                    if (cancelled > 0) {
+                        emit(runId, trace, "SUBPLAN_CANCELLED", "取消剩余并行子计划 " + cancelled + " 个", Map.of(
+                                "planId", plan.id(),
+                                "cancelled", cancelled,
+                                "failurePolicy", mode.failurePolicy().name()
+                        ));
+                    }
+                    break;
+                }
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            lastStepResult = StepResult.fail("并行子计划执行被中断: " + exception.getMessage(), 0.0F);
+            allSuccess = false;
+        } catch (ExecutionException exception) {
+            lastStepResult = StepResult.fail("并行子计划执行失败: " + exception.getMessage(), 0.0F);
+            allSuccess = false;
+        } finally {
+            executor.shutdownNow();
+        }
+
+        return finishComposite(plan, aggregate, lastOutput, lastStepResult, allSuccess, anySuccess);
+    }
+
+    private int cancelRemaining(List<Future<PlanResult<C>>> futures, int fromIndex) {
+        int cancelled = 0;
+        for (int i = fromIndex; i < futures.size(); i++) {
+            if (futures.get(i).cancel(true)) {
+                cancelled++;
+            }
+        }
+        return cancelled;
+    }
+
+    private PlanResult<C> finishComposite(
+            Plan<C> plan,
+            Metrics aggregate,
+            Object lastOutput,
+            StepResult lastStepResult,
+            boolean allSuccess,
+            boolean anySuccess
+    ) {
+        boolean success = switch (plan.subPlansMode().failurePolicy()) {
+            case CANCEL_REST, CONTINUE_ALL -> allSuccess;
+            case BEST_EFFORT -> anySuccess;
+        };
+        String reason = success && !allSuccess ? "DEGRADED" : success ? "SUCCESS" : "SUBPLAN_FAILED";
+        return finish(plan, success, reason, aggregate, lastOutput, lastStepResult);
     }
 
     private Metrics merge(Metrics left, Metrics right) {
@@ -318,7 +439,8 @@ public class PlanRuntime<C> {
         if (!(plan.context() instanceof Map<?, ?> map)) {
             return false;
         }
-        return Boolean.TRUE.equals(((Map<String, Object>) map).get("loom.templatePlan." + plan.id()));
+        return ContextLedger.getOrCreate((Map<String, Object>) map)
+                .isFlag(plan.id(), "templateExpanded");
     }
 
     @SuppressWarnings("unchecked")
@@ -326,19 +448,8 @@ public class PlanRuntime<C> {
         if (!(context instanceof Map<?, ?> raw)) {
             return;
         }
-        Map<String, Object> map = (Map<String, Object>) raw;
-        List<String> failures = new ArrayList<>();
-        Object existing = map.get("loom.failureHistory");
-        if (existing instanceof List<?> list) {
-            for (Object item : list) {
-                failures.add(String.valueOf(item));
-            }
-        }
-        failures.add(error == null ? "unknown tool failure" : error);
-        if (failures.size() > 5) {
-            failures.remove(0);
-        }
-        map.put("loom.failureHistory", failures);
+        ContextLedger.getOrCreate((Map<String, Object>) raw)
+                .addFailure(error == null ? "unknown tool failure" : error);
     }
 
     private PlanResult<C> finish(
@@ -376,18 +487,6 @@ public class PlanRuntime<C> {
         if (!(context instanceof Map<?, ?> raw) || output == null) {
             return;
         }
-        Map<String, Object> map = (Map<String, Object>) raw;
-        Object existing = map.get("loom.recentOutputs");
-        List<String> outputs = new ArrayList<>();
-        if (existing instanceof List<?> list) {
-            for (Object item : list) {
-                outputs.add(String.valueOf(item));
-            }
-        }
-        outputs.add(String.valueOf(output));
-        if (outputs.size() > 5) {
-            outputs.remove(0);
-        }
-        map.put("loom.recentOutputs", outputs);
+        ContextLedger.getOrCreate((Map<String, Object>) raw).addRecentOutput(output);
     }
 }

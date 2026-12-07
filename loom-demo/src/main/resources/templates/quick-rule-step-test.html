@@ -1,0 +1,78 @@
+<!doctype html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/head :: head('规则步骤测试')}"></head>
+<body>
+<div th:replace="~{fragments/nav :: nav('quick-rule-step-test')}"></div>
+<main>
+  <section class="card">
+    <h2>快速规则步骤测试</h2>
+    <p class="muted">选择元计划中的一步单独执行，用于验证 QuickRulePlanner 的步骤定义。</p>
+
+    <label for="goal">目标</label>
+    <input id="goal" value="分析一下销售数据，给我一个方案。">
+
+    <label for="step">步骤</label>
+    <select id="step"></select>
+
+    <label for="period">周期</label>
+    <input id="period" value="2026Q1">
+
+    <label for="topK">Top-K</label>
+    <input id="topK" type="number" value="3" min="1" max="10">
+
+    <label>
+      <input id="skipCognition" type="checkbox" style="width:auto">
+      跳过“设定思维认知”步骤
+    </label>
+
+    <button id="run-step" type="button">执行选中步骤</button>
+  </section>
+
+  <h2 style="margin-top:1.5rem">结果</h2>
+  <pre id="step-result">尚未执行</pre>
+</main>
+
+<script>
+  async function loadSteps() {
+    const select = document.getElementById('step');
+    try {
+      const steps = await (await fetch('/api/loom/quick-rule-steps')).json();
+      select.innerHTML = '';
+      steps.forEach(item => {
+        const option = document.createElement('option');
+        option.value = item.name;
+        option.textContent = item.name + (item.skippable ? '（可跳过）' : '');
+        select.appendChild(option);
+      });
+    } catch (error) {
+      document.getElementById('step-result').textContent = '步骤加载失败：' + error;
+    }
+  }
+
+  document.getElementById('run-step').addEventListener('click', async function () {
+    const result = document.getElementById('step-result');
+    result.textContent = '执行中...';
+    const payload = {
+      goal: document.getElementById('goal').value,
+      step: document.getElementById('step').value,
+      period: document.getElementById('period').value,
+      topK: Number(document.getElementById('topK').value),
+      skipCognitionSetup: document.getElementById('skipCognition').checked
+    };
+    try {
+      const response = await fetch('/api/loom/quick-rule-step', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await response.json();
+      result.textContent = JSON.stringify(data, null, 2);
+    } catch (error) {
+      result.textContent = String(error);
+    }
+  });
+
+  loadSteps();
+</script>
+</body>
+</html>

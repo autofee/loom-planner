@@ -17,6 +17,9 @@ import io.github.loom.planner.sdk.model.ToolExecutionMode;
 import io.github.loom.planner.sdk.model.ToolInteractionMode;
 import io.github.loom.planner.sdk.model.ToolResult;
 import io.github.loom.planner.sdk.model.TraceEvent;
+import io.github.loom.planner.sdk.model.context.ContextLedger;
+import io.github.loom.planner.sdk.model.report.Evidence;
+import io.github.loom.planner.sdk.model.report.EvidenceLedger;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -121,7 +124,7 @@ public class ExecutionRuntime<C> {
                 }
             }
 
-            applyStateUpdates(context, result.stateUpdates());
+            applyStateUpdates(context, result, attempt);
             metrics = metrics.withCost(result.cost());
             totalCost += result.cost();
 
@@ -232,9 +235,49 @@ public class ExecutionRuntime<C> {
     }
 
     @SuppressWarnings("unchecked")
-    private void applyStateUpdates(C context, Map<String, Object> updates) {
-        if (context instanceof Map<?, ?> && !updates.isEmpty()) {
-            ((Map<String, Object>) context).putAll(updates);
+    private void applyStateUpdates(C context, ToolResult result, int attempt) {
+        if (!(context instanceof Map<?, ?> raw)) {
+            return;
+        }
+        Map<String, Object> map = (Map<String, Object>) raw;
+        Map<String, Object> updates = result.stateUpdates();
+        if (!updates.isEmpty()) {
+            map.putAll(updates);
+        }
+
+        ContextLedger contextLedger = ContextLedger.getOrCreate(map);
+        contextLedger.recordExecution(
+                "tool." + result.toolId() + "." + attempt,
+                result.success() ? result.output() : result.error(),
+                result.toolId(),
+                result.success()
+        );
+        if (!result.success()) {
+            return;
+        }
+
+        EvidenceLedger evidenceLedger = EvidenceLedger.getOrCreate(map);
+        if (result.output() != null) {
+            Evidence evidence = Evidence.tool(result.toolId(), result.output());
+            evidenceLedger.add(evidence);
+            contextLedger.recordResource(
+                    "evidence." + evidence.id(),
+                    evidence.content(),
+                    evidence.source(),
+                    evidence.confidence(),
+                    List.of(evidence.id())
+            );
+        }
+        for (Map.Entry<String, Object> entry : updates.entrySet()) {
+            Evidence evidence = Evidence.state(result.toolId(), entry.getKey(), entry.getValue());
+            evidenceLedger.add(evidence);
+            contextLedger.recordResource(
+                    "evidence." + evidence.id(),
+                    evidence.content(),
+                    evidence.source(),
+                    evidence.confidence(),
+                    List.of(evidence.id())
+            );
         }
     }
 

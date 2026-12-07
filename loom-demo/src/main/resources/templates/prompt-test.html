@@ -1,0 +1,288 @@
+<!doctype html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/head :: head('提示词测试')}"></head>
+<body>
+<div th:replace="~{fragments/nav :: nav('prompt-test')}"></div>
+<main>
+  <section class="card">
+    <h2>LLM 提示词测试</h2>
+    <p class="muted">选择 llm.yml 中的提示词，输入用户提示词，System Prompt 可临时修改（不会写回配置）。</p>
+    <p id="llm-status" class="muted">LLM 状态加载中...</p>
+
+    <label for="prompt-key">提示词</label>
+    <select id="prompt-key"></select>
+
+    <details id="system-prompt-details" class="prompt-details">
+      <summary>System Prompt（点击展开 / 临时修改）</summary>
+      <div class="prompt-toolbar">
+        <button id="reset-system-prompt" type="button" class="small secondary">恢复默认</button>
+        <span id="system-prompt-source" class="muted">默认</span>
+      </div>
+      <textarea id="system-prompt" spellcheck="false">尚未加载</textarea>
+    </details>
+
+    <label for="user-prompt">User Prompt</label>
+    <textarea id="user-prompt">分析一下销售数据，给我一个方案。</textarea>
+
+    <label for="context-json">Context（可选 JSON）</label>
+    <textarea id="context-json">{}</textarea>
+
+    <button id="chat-button" type="button">调用 LLM</button>
+  </section>
+
+  <div class="result-head">
+    <h2 style="margin:0">响应</h2>
+    <div class="toolbar" style="margin:0">
+      <button id="view-json" type="button" class="small secondary" disabled>查看原始 JSON</button>
+      <button id="copy-plain" type="button" class="small secondary" disabled>复制响应文本</button>
+    </div>
+  </div>
+  <div id="chat-result" class="card result-box"><div class="empty">尚未调用</div></div>
+</main>
+
+<div id="json-modal" class="modal" style="display:none">
+  <div class="modal-dialog">
+    <div class="modal-head">
+      <strong>原始响应 JSON</strong>
+      <div class="toolbar" style="margin:0">
+        <button id="copy-json" type="button" class="small">复制</button>
+        <button id="close-json" type="button" class="small secondary">关闭</button>
+      </div>
+    </div>
+    <div class="modal-body"><pre id="json-pre"></pre></div>
+  </div>
+</div>
+
+<style>
+  .prompt-details { margin-top: 1rem; border: 1px solid #e5e7eb; border-radius: 10px; padding: .65rem .85rem; background: #fff; }
+  .prompt-details summary { cursor: pointer; font-weight: 600; }
+  .prompt-details[open] summary { margin-bottom: .65rem; }
+  .prompt-details textarea { min-height: 260px; background: #fbfcff; }
+  .prompt-toolbar { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem; }
+  button.small { margin-top: 0; padding: .35rem .7rem; font-size: .85rem; }
+  .result-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1.5rem 0 1rem; flex-wrap: wrap; }
+  .result-box { min-height: 220px; }
+  .empty { color: #9ca3af; text-align: center; padding: 2rem 0; }
+  .meta { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-bottom: .85rem; }
+  .badge-soft { display: inline-block; padding: .15rem .5rem; border-radius: 999px; background: #eef2ff; color: #4338ca; font-size: .75rem; }
+  .badge-warn { background: #fef3c7; color: #92400e; }
+  .badge-err { background: #fee2e2; color: #991b1b; }
+  .badge-ok { background: #dcfce7; color: #166534; }
+  .error-box { border-left: 4px solid #ef4444; background: #fef2f2; color: #991b1b; padding: .75rem 1rem; border-radius: 6px; margin-bottom: 1rem; font-family: ui-monospace, monospace; }
+  .plain-box { background: #0f172a; color: #e2e8f0; padding: 1rem; border-radius: 8px; white-space: pre-wrap; word-break: break-word; }
+  .task-card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 1rem; margin-bottom: 1rem; background: #fff; }
+  .task-card h3 { margin: 0 0 .5rem; font-size: 1rem; }
+  .task-goal { background: #f8fafc; border-left: 3px solid #6366f1; padding: .6rem .8rem; border-radius: 4px; margin-bottom: .75rem; }
+  .chips { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .3rem; }
+  .chip { padding: .1rem .45rem; border-radius: 999px; background: #f3f4f6; color: #4b5563; font-size: .78rem; }
+  .intent-table { width: 100%; border-collapse: collapse; margin-top: .5rem; font-size: .9rem; }
+  .intent-table th, .intent-table td { padding: .45rem .55rem; border: 1px solid #e5e7eb; }
+  .intent-table th { background: #f9fafb; font-size: .8rem; }
+  details.request-summary { margin-bottom: 1rem; border: 1px solid #e5e7eb; border-radius: 8px; padding: .5rem .75rem; }
+  details.request-summary summary { cursor: pointer; font-size: .9rem; color: #6b7280; }
+  details.request-summary pre { margin-top: .6rem; font-size: .78rem; max-height: 260px; overflow: auto; }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
+  .modal-dialog { background: #fff; border-radius: 12px; width: min(980px, 94vw); max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; padding: .75rem 1rem; background: #f9fafb; border-bottom: 1px solid #e5e7eb; }
+  .modal-body { overflow: auto; flex: 1; }
+  .modal-body pre { margin: 0; border-radius: 0; font-size: .8rem; }
+</style>
+
+<script>
+  let defaultSystemPrompt = '';
+  let lastResponse = null;
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  async function loadLlmStatus() {
+    const element = document.getElementById('llm-status');
+    try {
+      const data = await (await fetch('/api/loom/llm/status')).json();
+      element.textContent = data.available
+        ? `LLM 已连接：${data.model} @ ${data.baseUrl}（最近：${data.lastOutcome}）`
+        : `LLM 未生效：enabled=${data.llmEnabled}, apiKey=${data.apiKeyPresent}`;
+    } catch (error) {
+      element.textContent = 'LLM 状态读取失败：' + error;
+    }
+  }
+
+  async function loadPromptKeys() {
+    const select = document.getElementById('prompt-key');
+    try {
+      const keys = await (await fetch('/api/loom/prompt/keys')).json();
+      select.innerHTML = '';
+      keys.forEach(item => {
+        const option = document.createElement('option');
+        option.value = item.key;
+        option.textContent = item.key;
+        select.appendChild(option);
+      });
+      if (keys.length > 0) {
+        await loadSystemPrompt();
+      }
+    } catch (error) {
+      document.getElementById('system-prompt').value = '提示词加载失败：' + error;
+    }
+  }
+
+  async function loadSystemPrompt() {
+    const key = document.getElementById('prompt-key').value;
+    const items = await (await fetch('/api/loom/prompt/keys')).json();
+    const selected = items.find(item => item.key === key);
+    defaultSystemPrompt = selected ? (selected.preview || selected.system || '') : '';
+    document.getElementById('system-prompt').value = defaultSystemPrompt;
+    document.getElementById('system-prompt-source').textContent = '默认（来自 ' + key + '）';
+  }
+
+  function chips(values) {
+    const list = Array.isArray(values) ? values : [];
+    if (!list.length) return '<span class="chip">—</span>';
+    return list.map(v => `<span class="chip">${esc(v)}</span>`).join('');
+  }
+
+  function intentTable(title, rows, kind) {
+    if (!Array.isArray(rows) || !rows.length) return '';
+    const columns = kind === 'constraint'
+      ? ['name', 'action', 'goal', 'dependsOn']
+      : ['name', 'goal', 'deliverableType', 'dependsOn'];
+    const labels = kind === 'constraint'
+      ? ['片段', '动作', '目标', '依赖']
+      : ['片段', '目标', '交付类型', '依赖'];
+    const head = columns.map((c, i) => `<th>${esc(labels[i])}</th>`).join('');
+    const body = rows.map(row => '<tr>' + columns.map(col => {
+      const v = col === 'dependsOn' ? chips(row[col]) : esc(row[col]);
+      return `<td>${v}</td>`;
+    }).join('') + '</tr>').join('');
+    return `<h4 style="margin:.9rem 0 .25rem;font-size:.9rem">${esc(title)}</h4>
+      <table class="intent-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  }
+
+  function renderTasks(tasks) {
+    return tasks.map((task, index) => `
+      <div class="task-card">
+        <h3>${esc(index + 1)}. ${esc(task.name || '未命名任务')}
+          ${task.toolName ? `<span class="badge-soft">工具：${esc(task.toolName)}</span>` : '<span class="badge-soft">无工具</span>'}
+        </h3>
+        <div class="task-goal"><strong>Goal：</strong>${esc(task.goal || '—')}</div>
+        <div><strong>dependsOn：</strong><div class="chips">${chips(task.dependsOn)}</div></div>
+        ${intentTable('constraintIntentGraph', task.constraintIntentGraph, 'constraint')}
+        ${intentTable('goalIntents', task.goalIntents, 'goal')}
+      </div>`).join('');
+  }
+
+  function renderResponse(data) {
+    lastResponse = data;
+    document.getElementById('view-json').disabled = false;
+    document.getElementById('copy-plain').disabled = false;
+
+    const overridden = data.systemPromptOverridden;
+    let html = `<div class="meta">
+      <span class="badge-soft">key：${esc(data.key)}</span>
+      <span class="badge-soft ${data.available ? 'badge-ok' : 'badge-warn'}">available：${esc(data.available)}</span>
+      <span class="badge-soft ${overridden ? 'badge-warn' : ''}">System Prompt：${overridden ? '临时修改' : '默认'}</span>
+    </div>`;
+
+    if (data.error) {
+      html += `<div class="error-box">${esc(data.error)}</div>`;
+    }
+
+    html += `<details class="request-summary"><summary>查看本次使用的 Prompt</summary>
+      <pre>${esc('=== System Prompt ===\n' + (data.systemPrompt || '') + '\n\n=== User Prompt ===\n' + (data.userPrompt || ''))}</pre>
+    </details>`;
+
+    const raw = data.response || '';
+    let parsed = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (e) {
+      parsed = null;
+    }
+
+    if (parsed && Array.isArray(parsed.tasks)) {
+      html += `<div class="muted" style="margin-bottom:.75rem">识别为规划器 JSON，共 ${parsed.tasks.length} 个任务。</div>`;
+      html += renderTasks(parsed.tasks);
+    } else if (parsed !== null) {
+      html += `<h3 style="font-size:1rem;margin:0 0 .5rem">JSON 响应</h3>
+        <pre>${esc(JSON.stringify(parsed, null, 2))}</pre>`;
+    } else {
+      html += `<h3 style="font-size:1rem;margin:0 0 .5rem">文本响应</h3>
+        <div class="plain-box">${esc(raw || '（空）')}</div>`;
+    }
+
+    document.getElementById('chat-result').innerHTML = html;
+  }
+
+  document.getElementById('prompt-key').addEventListener('change', loadSystemPrompt);
+  document.getElementById('system-prompt').addEventListener('input', () => {
+    document.getElementById('system-prompt-source').textContent = '临时修改';
+  });
+  document.getElementById('reset-system-prompt').addEventListener('click', () => {
+    document.getElementById('system-prompt').value = defaultSystemPrompt;
+    document.getElementById('system-prompt-source').textContent = '默认（来自 ' + document.getElementById('prompt-key').value + '）';
+  });
+  document.getElementById('chat-button').addEventListener('click', async function () {
+    const result = document.getElementById('chat-result');
+    result.innerHTML = '<div class="empty">调用中...</div>';
+    let context = {};
+    try {
+      context = JSON.parse(document.getElementById('context-json').value || '{}');
+    } catch (error) {
+      result.innerHTML = `<div class="error-box">Context JSON 解析失败：${esc(error)}</div>`;
+      return;
+    }
+    const currentSystemPrompt = document.getElementById('system-prompt').value;
+    const payload = {
+      key: document.getElementById('prompt-key').value,
+      userPrompt: document.getElementById('user-prompt').value,
+      context: context,
+      systemPrompt: currentSystemPrompt === defaultSystemPrompt ? null : currentSystemPrompt
+    };
+    try {
+      const response = await fetch('/api/loom/prompt/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await response.json();
+      renderResponse(data);
+    } catch (error) {
+      result.innerHTML = `<div class="error-box">请求失败：${esc(error)}</div>`;
+    }
+  });
+
+  document.getElementById('view-json').addEventListener('click', () => {
+    document.getElementById('json-pre').textContent = JSON.stringify(lastResponse, null, 2);
+    document.getElementById('json-modal').style.display = 'flex';
+  });
+  document.getElementById('close-json').addEventListener('click', () => {
+    document.getElementById('json-modal').style.display = 'none';
+  });
+  document.getElementById('json-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'json-modal') document.getElementById('json-modal').style.display = 'none';
+  });
+  document.getElementById('copy-json').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(document.getElementById('json-pre').textContent);
+      alert('已复制');
+    } catch (e) {
+      alert('复制失败，请手动选择');
+    }
+  });
+  document.getElementById('copy-plain').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(lastResponse ? (lastResponse.response || '') : '');
+      alert('已复制响应文本');
+    } catch (e) {
+      alert('复制失败，请手动选择');
+    }
+  });
+
+  loadLlmStatus();
+  loadPromptKeys();
+</script>
+</body>
+</html>

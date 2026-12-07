@@ -1,0 +1,18 @@
+plugins {
+    id 'org.springframework.boot'
+}
+
+description = 'Spring Boot demo application for Loom'
+
+dependencies {
+    implementation project(':loom-planner-core')
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-thymeleaf'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('jar') {
+    enabled = false
+}

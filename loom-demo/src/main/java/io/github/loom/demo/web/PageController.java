@@ -18,6 +18,16 @@ public class PageController {
         return "index";
     }
 
+    @GetMapping("/prompt-test")
+    public String promptTest() {
+        return "prompt-test";
+    }
+
+    @GetMapping("/quick-rule-step-test")
+    public String quickRuleStepTest() {
+        return "quick-rule-step-test";
+    }
+
     @GetMapping("/components")
     public String components(Model model) {
         model.addAttribute("summary", catalog.summary());
@@ -46,5 +56,11 @@ public class PageController {
     public String templates(Model model) {
         model.addAttribute("items", catalog.templates());
         return "components/templates";
+    }
+
+    @GetMapping("/components/graphs")
+    public String graphs(Model model) {
+        model.addAttribute("items", catalog.graphs());
+        return "components/graphs";
     }
 }

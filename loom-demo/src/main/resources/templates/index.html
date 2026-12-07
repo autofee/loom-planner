@@ -7,6 +7,7 @@
   <section class="card">
     <h2>执行计划</h2>
     <p class="muted">提交一个目标，观察规划器、推进器与拦截器的执行结果。</p>
+    <p id="llm-status" class="muted">LLM 状态加载中...</p>
 
     <form id="run-form">
       <label for="goal">目标</label>
@@ -18,6 +19,15 @@
       <label for="topK">Top-K</label>
       <input id="topK" type="number" value="3" min="1" max="10">
 
+      <label for="planner">Planner</label>
+      <select id="planner">
+        <option value="mainPlanner" selected>主 Planner（快速规则 → LLM → 规则兜底）</option>
+        <option value="quickRulePlanner">快速规则 Planner</option>
+        <option value="ruleBasedPlanner">规则 Planner</option>
+        <option value="llmBasePlanner">LLM Planner</option>
+        <option value="holdbackRulePlanner">兜底规则 Planner</option>
+      </select>
+
       <label>
         <input id="useFallback" type="checkbox" style="width:auto">
         使用降级方案
@@ -28,20 +38,171 @@
   </section>
 
   <h2 style="margin-top:1.5rem">结果</h2>
-  <pre id="result">尚未执行</pre>
+  <div class="toolbar">
+    <button id="sort-trace" class="secondary" type="button">改为正序</button>
+    <span id="run-summary" class="muted">尚未执行</span>
+  </div>
+  <div class="result-grid">
+    <section class="card panel">
+      <h3>意图树</h3>
+      <ul id="intent-tree" class="tree-list"><li>尚未执行</li></ul>
+    </section>
+    <section class="card panel">
+      <h3>计划树</h3>
+      <ul id="plan-tree" class="tree-list"><li>尚未执行</li></ul>
+    </section>
+  </div>
+  <section class="card panel" style="margin-top:1rem">
+    <h3>推进器执行过程</h3>
+    <ul id="execution-list" class="event-list"><li>尚未执行</li></ul>
+  </section>
 </main>
 
 <script>
+  let lastResult = null;
+  let traceAsc = false;
+
+  function escapeHtml(value) {
+    return String(value === undefined || value === null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[ch];
+    });
+  }
+
+  function badge(value) {
+    return value ? `<span class="badge">${escapeHtml(value)}</span>` : '';
+  }
+
+  function formatTime(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleTimeString();
+  }
+
+  function intentNodeHtml(intent) {
+    const kind = intent.kind || '';
+    const status = intent.status || '';
+    const deliverable = intent.deliverable && intent.deliverable.type ? ` → ${intent.deliverable.type}` : '';
+    return `<li>${escapeHtml(intent.name || '未命名意图')}${badge(kind + '/' + status)}`
+      + `<div class="muted">${escapeHtml(intent.description || '')}${escapeHtml(deliverable)}</div></li>`;
+  }
+
+  function collectPlanIntents(node) {
+    if (!node) return '';
+    const items = [];
+    if (node.metaIntent) items.push(intentNodeHtml(node.metaIntent));
+    (node.supportIntents || []).forEach(function (intent) { items.push(intentNodeHtml(intent)); });
+    (node.goalIntents || []).forEach(function (intent) { items.push(intentNodeHtml(intent)); });
+    const children = [];
+    (node.pendingPlans || []).forEach(function (child) {
+      const html = collectPlanIntents(child);
+      if (html) children.push(html);
+    });
+    (node.subPlans || []).forEach(function (child) {
+      const html = collectPlanIntents(child);
+      if (html) children.push(html);
+    });
+    if (!items.length && !children.length) return '';
+    return `<li>${escapeHtml(node.name || '未命名计划')}<ul class="tree-list">${items.join('')}${children.join('')}</ul></li>`;
+  }
+
+  function renderIntentTree(data) {
+    const element = document.getElementById('intent-tree');
+    const html = [];
+    const intents = data.intents && data.intents.intents ? data.intents.intents : [];
+    if (intents.length) {
+      html.push(`<li>主报告意图<ul class="tree-list">${intents.map(intentNodeHtml).join('')}</ul></li>`);
+    } else {
+      html.push('<li>无意图数据</li>');
+    }
+    const planIntents = collectPlanIntents(data.planTree);
+    if (planIntents) {
+      html.push(`<li>计划内意图<ul class="tree-list">${planIntents}</ul></li>`);
+    }
+    element.innerHTML = html.join('');
+  }
+
+  function planNodeHtml(node) {
+    const mode = node.subPlansMode
+      ? `${node.subPlansMode.schedule || ''}/${node.subPlansMode.failurePolicy || ''}`
+      : '';
+    let propeller = '';
+    if (node.propeller) {
+      const tools = (node.propeller.tools || []).join(', ');
+      propeller = `<div class="muted">推进器：${escapeHtml(node.propeller.name || '')}`
+        + `${tools ? ' · 工具：' + escapeHtml(tools) : ''}</div>`;
+    }
+    const children = [];
+    (node.pendingPlans || []).forEach(function (child) { children.push(planNodeHtml(child)); });
+    (node.subPlans || []).forEach(function (child) { children.push(planNodeHtml(child)); });
+    const childHtml = children.length ? `<ul class="tree-list">${children.join('')}</ul>` : '';
+    return `<li>${escapeHtml(node.name || '未命名计划')}${badge(node.kind || '')}${badge(node.status || '')}${badge(mode)}${propeller}${childHtml}</li>`;
+  }
+
+  function renderPlanTree(data) {
+    document.getElementById('plan-tree').innerHTML = data.planTree
+      ? planNodeHtml(data.planTree)
+      : '<li>无计划数据</li>';
+  }
+
+  function renderExecution() {
+    const trace = lastResult && lastResult.trace ? lastResult.trace : [];
+    const sorted = trace.slice().sort(function (left, right) {
+      const lt = left.timestamp ? new Date(left.timestamp).getTime() : 0;
+      const rt = right.timestamp ? new Date(right.timestamp).getTime() : 0;
+      return traceAsc ? lt - rt : rt - lt;
+    });
+    const html = sorted.map(function (event) {
+      const details = Object.entries(event.details || {})
+        .map(function (entry) { return `${entry[0]}=${entry[1]}`; })
+        .join(', ');
+      return `<li><span class="event-time">${escapeHtml(formatTime(event.timestamp))}</span>`
+        + `<strong>${escapeHtml(event.type || '')}</strong> ${escapeHtml(event.message || '')}`
+        + `${details ? badge(details) : ''}</li>`;
+    }).join('');
+    document.getElementById('execution-list').innerHTML = html || '<li>无执行事件</li>';
+  }
+
+  function renderResult(data) {
+    lastResult = data;
+    document.getElementById('run-summary').textContent =
+      `${data.planner || ''} · ${data.terminalReason || ''} · completion=${data.completion || 0}`;
+    renderIntentTree(data);
+    renderPlanTree(data);
+    renderExecution();
+  }
+
+  async function loadLlmStatus() {
+    const element = document.getElementById('llm-status');
+    try {
+      const response = await fetch('/api/loom/llm/status');
+      const data = await response.json();
+      const text = data.available
+        ? `LLM 已连接：${data.model} @ ${data.baseUrl}（最近：${data.lastOutcome}）`
+        : `LLM 未生效：enabled=${data.llmEnabled}, apiKey=${data.apiKeyPresent}，mainPlanner 将使用规则兜底`;
+      element.textContent = text;
+    } catch (error) {
+      element.textContent = 'LLM 状态读取失败：' + error;
+    }
+  }
+
+  loadLlmStatus();
+
+  document.getElementById('sort-trace').addEventListener('click', function () {
+    traceAsc = !traceAsc;
+    this.textContent = traceAsc ? '改为倒序' : '改为正序';
+    renderExecution();
+  });
+
   document.getElementById('run-form').addEventListener('submit', async function (event) {
     event.preventDefault();
     const payload = {
       goal: document.getElementById('goal').value,
       period: document.getElementById('period').value,
       topK: Number(document.getElementById('topK').value),
-      useFallback: document.getElementById('useFallback').checked
+      useFallback: document.getElementById('useFallback').checked,
+      planner: document.getElementById('planner').value
     };
-    const resultElement = document.getElementById('result');
-    resultElement.textContent = '执行中...';
+    document.getElementById('run-summary').textContent = '执行中...';
     try {
       const response = await fetch('/api/loom/run', {
         method: 'POST',
@@ -49,9 +210,9 @@
         body: JSON.stringify(payload)
       });
       const data = await response.json();
-      resultElement.textContent = JSON.stringify(data, null, 2);
+      renderResult(data);
     } catch (error) {
-      resultElement.textContent = String(error);
+      document.getElementById('run-summary').textContent = String(error);
     }
   });
 </script>

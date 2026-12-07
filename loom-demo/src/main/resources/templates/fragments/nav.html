@@ -7,11 +7,14 @@
     <div class="subtitle">规划器 / 推进器 / 拦截器 / 工具箱可视化</div>
     <nav>
       <a href="/" th:classappend="${active == 'home'} ? 'active' : ''">执行</a>
+      <a href="/prompt-test" th:classappend="${active == 'prompt-test'} ? 'active' : ''">提示词测试</a>
+      <a href="/quick-rule-step-test" th:classappend="${active == 'quick-rule-step-test'} ? 'active' : ''">规则步骤测试</a>
       <a href="/components" th:classappend="${active == 'components'} ? 'active' : ''">组件总览</a>
       <a href="/components/tools" th:classappend="${active == 'tools'} ? 'active' : ''">Tools</a>
       <a href="/components/builders" th:classappend="${active == 'builders'} ? 'active' : ''">Builders</a>
       <a href="/components/providers" th:classappend="${active == 'providers'} ? 'active' : ''">Providers</a>
       <a href="/components/templates" th:classappend="${active == 'templates'} ? 'active' : ''">PlanTemplates</a>
+      <a href="/components/graphs" th:classappend="${active == 'graphs'} ? 'active' : ''">Graphs</a>
       <a href="/api/loom/components">JSON</a>
     </nav>
   </header>

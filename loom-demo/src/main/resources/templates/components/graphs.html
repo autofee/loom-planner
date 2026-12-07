@@ -1,0 +1,39 @@
+<!doctype html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/head :: head('GraphDefinitions')}"></head>
+<body>
+<div th:replace="~{fragments/nav :: nav('graphs')}"></div>
+<main>
+  <a class="backlink" href="/components">← 返回组件总览</a>
+  <h2>GraphDefinitions（可沉淀复合资产）</h2>
+  <table>
+    <thead>
+    <tr>
+      <th>ID</th><th>名称</th><th>实体</th><th>输入</th><th>输出</th>
+      <th>版本</th><th>来源</th><th>优先级</th><th>置信度</th>
+      <th>匹配目标</th><th>节点</th><th>边</th>
+    </tr>
+    </thead>
+    <tbody>
+    <tr th:each="item : ${items}">
+      <td th:text="${item.id}">-</td>
+      <td th:text="${item.name}">-</td>
+      <td th:text="${item.entity}">-</td>
+      <td th:text="${item.input}">-</td>
+      <td th:text="${item.output}">-</td>
+      <td th:text="${item.version}">-</td>
+      <td th:text="${item.source}">-</td>
+      <td th:text="${item.priority}">0</td>
+      <td th:text="${item.confidence}">0</td>
+      <td th:text="${item.goalPatterns}">-</td>
+      <td th:text="${item.nodes}">-</td>
+      <td th:text="${item.edges}">-</td>
+    </tr>
+    <tr th:if="${#lists.isEmpty(items)}">
+      <td colspan="12" class="muted">暂无图资产</td>
+    </tr>
+    </tbody>
+  </table>
+</main>
+</body>
+</html>

@@ -1,5 +1,18 @@
 package io.github.loom.demo.config;
 
+import io.github.loom.demo.web.PlannerSelection;
+import io.github.loom.graph.model.GraphDefinition;
+import io.github.loom.planner.core.config.LoomProperties;
+import io.github.loom.planner.core.llm.LLMPlanService;
+import io.github.loom.planner.core.planner.HoldbackRulePlanner;
+import io.github.loom.planner.core.planner.LLMBasePlanner;
+import io.github.loom.planner.core.planner.MainPlanner;
+import io.github.loom.planner.core.planner.QuickRulePlanner;
+import io.github.loom.planner.core.planner.RuleBasedPlanner;
+import io.github.loom.planner.core.support.ConfidenceScorer;
+import io.github.loom.planner.core.support.PropellerFactory;
+import io.github.loom.planner.sdk.api.PlanTemplateRegistry;
+import io.github.loom.planner.sdk.api.Planner;
 import io.github.loom.planner.sdk.api.Propeller;
 import io.github.loom.planner.sdk.api.PropellerBuilder;
 import io.github.loom.planner.sdk.api.PropellerBuilderProvider;
@@ -7,8 +20,10 @@ import io.github.loom.planner.sdk.api.Tool;
 import io.github.loom.planner.sdk.api.ToolRegistry;
 import io.github.loom.planner.sdk.model.Plan;
 import io.github.loom.planner.sdk.model.ToolResult;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,6 +34,89 @@ import java.util.Set;
 
 @Configuration
 public class DemoConfiguration {
+
+    @Bean("ruleBasedPlanner")
+    public RuleBasedPlanner<Map<String, Object>> ruleBasedPlanner(
+            PropellerFactory<Map<String, Object>> propellerFactory,
+            ConfidenceScorer scorer,
+            LoomProperties properties,
+            PlanTemplateRegistry<Map<String, Object>> templateRegistry
+    ) {
+        return new RuleBasedPlanner<>(propellerFactory, scorer, properties, templateRegistry);
+    }
+
+    @Bean("quickRulePlanner")
+    public QuickRulePlanner<Map<String, Object>> quickRulePlanner(
+            PropellerFactory<Map<String, Object>> propellerFactory,
+            ConfidenceScorer scorer,
+            LoomProperties properties,
+            PlanTemplateRegistry<Map<String, Object>> templateRegistry
+    ) {
+        return new QuickRulePlanner<>(propellerFactory, scorer, properties, templateRegistry);
+    }
+
+    @Bean("holdbackRulePlanner")
+    public HoldbackRulePlanner<Map<String, Object>> holdbackRulePlanner(
+            PropellerFactory<Map<String, Object>> propellerFactory,
+            ConfidenceScorer scorer,
+            LoomProperties properties,
+            PlanTemplateRegistry<Map<String, Object>> templateRegistry
+    ) {
+        return new HoldbackRulePlanner<>(propellerFactory, scorer, properties, templateRegistry);
+    }
+
+    @Bean("llmBasePlanner")
+    public LLMBasePlanner llmBasePlanner(
+            PropellerFactory<Map<String, Object>> propellerFactory,
+            ConfidenceScorer scorer,
+            LoomProperties properties,
+            PlanTemplateRegistry<Map<String, Object>> templateRegistry,
+            LLMPlanService llmPlanService
+    ) {
+        return new LLMBasePlanner(
+                propellerFactory,
+                scorer,
+                properties,
+                templateRegistry,
+                llmPlanService
+        );
+    }
+
+    @Bean("mainPlanner")
+    public MainPlanner mainPlanner(
+            PropellerFactory<Map<String, Object>> propellerFactory,
+            ConfidenceScorer scorer,
+            LoomProperties properties,
+            PlanTemplateRegistry<Map<String, Object>> templateRegistry,
+            LLMPlanService llmPlanService
+    ) {
+        return new MainPlanner(
+                propellerFactory,
+                scorer,
+                properties,
+                templateRegistry,
+                llmPlanService
+        );
+    }
+
+    @Bean
+    @Primary
+    public Planner<Map<String, Object>> selectedPlanner(
+            MainPlanner mainPlanner,
+            QuickRulePlanner<Map<String, Object>> quickRulePlanner,
+            @Qualifier("ruleBasedPlanner") RuleBasedPlanner<Map<String, Object>> ruleBasedPlanner,
+            LLMBasePlanner llmBasePlanner,
+            HoldbackRulePlanner<Map<String, Object>> holdbackRulePlanner,
+            PlannerSelection plannerSelection
+    ) {
+        Map<String, Planner<Map<String, Object>>> delegates = new LinkedHashMap<>();
+        delegates.put("mainPlanner", mainPlanner);
+        delegates.put("quickRulePlanner", quickRulePlanner);
+        delegates.put("ruleBasedPlanner", ruleBasedPlanner);
+        delegates.put("llmBasePlanner", llmBasePlanner);
+        delegates.put("holdbackRulePlanner", holdbackRulePlanner);
+        return new DemoPlannerRouter(delegates, plannerSelection);
+    }
 
     @Bean
     public Tool<Map<String, Object>> fetchSalesTool() {
@@ -75,6 +173,33 @@ public class DemoConfiguration {
                         Map.of("salesRows", List.of(), "dataFetched", true, "fromCache", true),
                         1.0F
                 ));
+    }
+
+    @Bean
+    public GraphDefinition salesAnalysisGraph() {
+        return GraphDefinition.builder(
+                        "graph.sales-analysis",
+                        "销售分析图",
+                        "sales-report",
+                        "销售分析目标与期间参数",
+                        "销售分析结果"
+                )
+                .version("1.0")
+                .source("demo")
+                .priority(150)
+                .confidence(0.95F)
+                .goalPattern("销售分析")
+                .goalPattern("销售报告")
+                .goalPattern("sales analysis")
+                .goalPattern("sales report")
+                .node(GraphDefinition.Node.of("fetch", "fetch-sales-tool", "获取销售数据")
+                        .withEntity("sales-report"))
+                .node(GraphDefinition.Node.of("analyze", "analyze-sales-tool", "分析销售数据")
+                        .withEntity("sales-report")
+                        .asTerminal())
+                .edge("fetch", "analyze")
+                .startNode("fetch")
+                .build();
     }
 
     @Bean

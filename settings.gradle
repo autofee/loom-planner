@@ -1,0 +1,6 @@
+rootProject.name = 'loom'
+
+include 'loom-graph'
+include 'loom-planner-sdk'
+include 'loom-planner-core'
+include 'loom-demo'

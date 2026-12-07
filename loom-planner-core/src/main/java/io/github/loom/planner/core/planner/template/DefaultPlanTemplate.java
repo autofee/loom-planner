@@ -5,6 +5,7 @@ import io.github.loom.planner.sdk.api.Planner;
 import io.github.loom.planner.sdk.api.Propeller;
 import io.github.loom.planner.sdk.api.ToolRegistry;
 import io.github.loom.planner.sdk.model.Plan;
+import io.github.loom.planner.sdk.model.context.ContextLedger;
 import io.github.loom.planner.sdk.model.PlanComposition;
 import io.github.loom.planner.sdk.model.PlanRequest;
 
@@ -271,7 +272,8 @@ public class DefaultPlanTemplate<C> implements PlanTemplate<C> {
     @SuppressWarnings("unchecked")
     private void markTemplate(Plan<C> plan) {
         if (plan.context() instanceof Map<?, ?> map) {
-            ((Map<String, Object>) map).put("loom.templatePlan." + plan.id(), Boolean.TRUE);
+            ContextLedger.getOrCreate((Map<String, Object>) map)
+                    .setFlag(plan.id(), "templateExpanded", true);
         }
     }
 }
